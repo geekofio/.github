@@ -1,0 +1,154 @@
+{
+  "organization": "geekofio",
+  "repositories": {
+    ".github": {
+      "default_branch": "main",
+      "archived": false,
+      "rulesets": []
+    },
+    "charter": {
+      "default_branch": "main",
+      "archived": false,
+      "rulesets": [
+        {
+          "id": 30668376,
+          "name": "main",
+          "updated_at": "2026-12-30T22:18:22.308Z",
+          "enforcement": "active",
+          "target": "branch",
+          "include": ["~DEFAULT_BRANCH"],
+          "exclude": [],
+          "bypass_actors": [],
+          "rules": {
+            "deletion": null,
+            "non_fast_forward": null,
+            "pull_request": {
+              "allowed_merge_methods": ["squash"],
+              "dismiss_stale_reviews_on_push": false,
+              "dismissal_restriction": {"enabled": false, "allowed_actors": []},
+              "require_code_owner_review": false,
+              "require_extra_approval_for_unattributed_changes": true,
+              "require_last_push_approval": false,
+              "required_approving_review_count": 0,
+              "required_review_thread_resolution": false,
+              "required_reviewers": []
+            },
+            "required_status_checks": {
+              "do_not_enforce_on_create": false,
+              "required_status_checks": [{"context": "conventional"}, {"context": "interface"}, {"context": "policies"}, {"context": "signoff"}, {"context": "subset"}],
+              "strict_required_status_checks_policy": false
+            }
+          }
+        }
+      ]
+    },
+    "conformance": {
+      "default_branch": "main",
+      "archived": false,
+      "rulesets": [
+        {
+          "id": 30859223,
+          "name": "main",
+          "updated_at": "2026-12-30T03:29:27.702Z",
+          "enforcement": "active",
+          "target": "branch",
+          "include": ["~DEFAULT_BRANCH"],
+          "exclude": [],
+          "bypass_actors": [],
+          "rules": {
+            "deletion": null,
+            "non_fast_forward": null,
+            "pull_request": {
+              "allowed_merge_methods": ["squash"],
+              "dismiss_stale_reviews_on_push": false,
+              "dismissal_restriction": {"enabled": false, "allowed_actors": []},
+              "require_code_owner_review": false,
+              "require_extra_approval_for_unattributed_changes": true,
+              "require_last_push_approval": false,
+              "required_approving_review_count": 0,
+              "required_review_thread_resolution": false,
+              "required_reviewers": []
+            },
+            "required_status_checks": {
+              "do_not_enforce_on_create": false,
+              "required_status_checks": [{"context": "conventional"}, {"context": "deny"}, {"context": "signoff"}, {"context": "test"}],
+              "strict_required_status_checks_policy": false
+            }
+          }
+        }
+      ]
+    },
+    "platform": {
+      "default_branch": "main",
+      "archived": false,
+      "rulesets": [
+        {
+          "id": 30736157,
+          "name": "main",
+          "updated_at": "2026-12-29T00:35:57.131Z",
+          "enforcement": "active",
+          "target": "branch",
+          "include": ["~DEFAULT_BRANCH"],
+          "exclude": [],
+          "bypass_actors": [],
+          "rules": {
+            "deletion": null,
+            "non_fast_forward": null,
+            "pull_request": {
+              "allowed_merge_methods": ["squash"],
+              "dismiss_stale_reviews_on_push": false,
+              "dismissal_restriction": {"enabled": false, "allowed_actors": []},
+              "require_code_owner_review": false,
+              "require_extra_approval_for_unattributed_changes": true,
+              "require_last_push_approval": false,
+              "required_approving_review_count": 0,
+              "required_review_thread_resolution": false,
+              "required_reviewers": []
+            },
+            "required_status_checks": {
+              "do_not_enforce_on_create": false,
+              "required_status_checks": [{"context": "conventional"}, {"context": "deny"}, {"context": "signoff"}, {"context": "test"}],
+              "strict_required_status_checks_policy": false
+            }
+          }
+        }
+      ]
+    },
+    "website": {
+      "default_branch": "main",
+      "archived": false,
+      "rulesets": [
+        {
+          "id": 30737297,
+          "name": "main",
+          "updated_at": "2026-12-29T00:37:17.170Z",
+          "enforcement": "active",
+          "target": "branch",
+          "include": ["~DEFAULT_BRANCH"],
+          "exclude": [],
+          "bypass_actors": [],
+          "rules": {
+            "deletion": null,
+            "non_fast_forward": null,
+            "pull_request": {
+              "allowed_merge_methods": ["squash"],
+              "dismiss_stale_reviews_on_push": false,
+              "dismissal_restriction": {"enabled": false, "allowed_actors": []},
+              "require_code_owner_review": false,
+              "require_extra_approval_for_unattributed_changes": true,
+              "require_last_push_approval": false,
+              "required_approving_review_count": 0,
+              "required_review_thread_resolution": false,
+              "required_reviewers": []
+            },
+            "required_status_checks": {
+              "do_not_enforce_on_create": false,
+              "required_status_checks": [{"context": "conventional"}, {"context": "e2e"}, {"context": "signoff"}, {"context": "web"}],
+              "strict_required_status_checks_policy": false
+            }
+          }
+        }
+      ]
+    }
+  }
+}
