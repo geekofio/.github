@@ -1,0 +1,69 @@
+{
+  "organization": "geekofio",
+  "repositories": {
+    ".github": {
+      "default_branch": "main",
+      "ruleset": null
+    },
+    "charter": {
+      "default_branch": "main",
+      "ruleset": {
+        "id": 30668376,
+        "name": "main",
+        "updated_at": "2026-12-30T22:18:22.308Z",
+        "enforcement": "active",
+        "target": "branch",
+        "include": ["~DEFAULT_BRANCH"],
+        "exclude": [],
+        "bypass_actors": [],
+        "rules": ["deletion", "non_fast_forward", "pull_request", "required_status_checks"],
+        "checks": ["conventional", "interface", "policies", "signoff", "subset"]
+      }
+    },
+    "conformance": {
+      "default_branch": "main",
+      "ruleset": {
+        "id": 30859223,
+        "name": "main",
+        "updated_at": "2026-12-30T03:29:27.702Z",
+        "enforcement": "active",
+        "target": "branch",
+        "include": ["~DEFAULT_BRANCH"],
+        "exclude": [],
+        "bypass_actors": [],
+        "rules": ["deletion", "non_fast_forward", "pull_request", "required_status_checks"],
+        "checks": ["conventional", "deny", "signoff", "test"]
+      }
+    },
+    "platform": {
+      "default_branch": "main",
+      "ruleset": {
+        "id": 30736157,
+        "name": "main",
+        "updated_at": "2026-12-29T00:35:57.131Z",
+        "enforcement": "active",
+        "target": "branch",
+        "include": ["~DEFAULT_BRANCH"],
+        "exclude": [],
+        "bypass_actors": [],
+        "rules": ["deletion", "non_fast_forward", "pull_request", "required_status_checks"],
+        "checks": ["conventional", "deny", "signoff", "test"]
+      }
+    },
+    "website": {
+      "default_branch": "main",
+      "ruleset": {
+        "id": 30737297,
+        "name": "main",
+        "updated_at": "2026-12-29T00:37:17.170Z",
+        "enforcement": "active",
+        "target": "branch",
+        "include": ["~DEFAULT_BRANCH"],
+        "exclude": [],
+        "bypass_actors": [],
+        "rules": ["deletion", "non_fast_forward", "pull_request", "required_status_checks"],
+        "checks": ["conventional", "e2e", "signoff", "web"]
+      }
+    }
+  }
+}

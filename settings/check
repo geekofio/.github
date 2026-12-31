@@ -1,0 +1,165 @@
+#!/bin/sh
+# Usage: settings/check [expected-file]
+# Compares the live settings of the organization's public repositories with the expected file.
+# Needs curl and jq. GH_TOKEN is optional and only raises the rate limit.
+set -eu
+export LC_ALL=C
+
+here=$(cd "$(dirname "$0")" && pwd)
+expected=${1:-$here/expected.json}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+: >"$tmp/found"
+hidden=0
+
+stop() {
+  echo "$*"
+  exit 1
+}
+
+found() {
+  echo "$*" >>"$tmp/found"
+}
+
+# get <path> <file>: succeeds only on HTTP 200.
+get() {
+  out=$2
+  url=https://api.github.com$1
+  set --
+  [ -z "${GH_TOKEN:-}" ] || set -- -H "Authorization: Bearer $GH_TOKEN"
+  # Without Time-Zone, updated_at can come back with a local offset.
+  status=$(curl -sS --proto '=https' --tlsv1.2 --max-time 30 --retry 3 -o "$out" -w '%{http_code}' \
+    -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+    -H 'Time-Zone: UTC' "$@" "$url") || status=000
+  why="HTTP $status"
+  [ "$status" = 200 ]
+}
+
+# holds <file> <filter>: the file is one JSON document for which the filter is true.
+holds() {
+  why="unexpected response"
+  jq -e -s "length == 1 and (.[0] | $2)" "$1" >/dev/null 2>&1
+}
+
+# list <path> <file>: every page of a list.
+list() {
+  page=1
+  : >"$tmp/pages"
+  while :; do
+    get "$1per_page=100&page=$page" "$tmp/page" || return 1
+    holds "$tmp/page" 'type == "array"' || return 1
+    cat "$tmp/page" >>"$tmp/pages"
+    [ "$(jq length "$tmp/page")" -eq 100 ] || break
+    page=$((page + 1))
+    why="more than 10 pages"
+    [ "$page" -le 10 ] || return 1
+  done
+  jq -s add "$tmp/pages" >"$2"
+}
+
+holds "$expected" '(.organization | type == "string") and (.repositories | type == "object") and
+  all(.repositories[]; (.default_branch | type == "string") and has("ruleset"))' ||
+  stop "cannot parse the expected file $expected"
+org=$(jq -r .organization "$expected")
+
+list "/orgs/$org/repos?type=public&" "$tmp/repos" ||
+  stop "$org: cannot read the list of public repositories ($why)"
+holds "$tmp/repos" 'all(.[]; (.name | type == "string" and test("^[A-Za-z0-9._-]+$")) and
+  (.default_branch | type == "string"))' ||
+  stop "$org: cannot read the list of public repositories ($why)"
+
+jq -r --slurpfile want "$expected" '
+  $want[0].repositories as $want
+  | (map({(.name): .default_branch}) | add // {}) as $live
+  | (($live | keys) - ($want | keys) | .[] | "\(.): public repository is not in the expected file"),
+    (($want | keys) - ($live | keys) | .[]
+      | "\(.): expected repository is not in the public list of the organization"),
+    ($want | to_entries[] | .key as $name | .value.default_branch as $branch
+      | select(($live | has($name)) and $live[$name] != $branch)
+      | "\($name): default branch is `\($live[$name])`, expected `\($branch)`")
+' "$tmp/repos" >>"$tmp/found"
+
+names=$(jq -r --slurpfile live "$tmp/repos" \
+  '.repositories | keys[] | select(. as $name | any($live[0][]; .name == $name))' "$expected")
+
+for name in $names; do
+  jq --arg name "$name" '.repositories[$name].ruleset' "$expected" >"$tmp/want"
+
+  if ! list "/repos/$org/$name/rulesets?" "$tmp/rulesets" ||
+    ! holds "$tmp/rulesets" 'all(.[]; (.id | type == "number") and (.name | type == "string"))'; then
+    found "$name: cannot read its rulesets ($why)"
+    continue
+  fi
+
+  jq -r --arg repo "$name" --slurpfile want "$tmp/want" '
+    .[] | select(.id != $want[0].id?) | "\($repo): ruleset `\(.name)` is not in the expected file"
+  ' "$tmp/rulesets" >>"$tmp/found"
+
+  if holds "$tmp/want" '. == null'; then continue; fi
+  id=$(jq -r .id "$tmp/want")
+
+  if ! holds "$tmp/rulesets" "any(.[]; .id == $id)"; then
+    found "$name: ruleset \`$(jq -r .name "$tmp/want")\` is missing"
+    continue
+  fi
+
+  if ! get "/repos/$org/$name/rulesets/$id" "$tmp/live" ||
+    ! holds "$tmp/live" '(.enforcement | type == "string") and (.target | type == "string") and
+      (.updated_at | type == "string") and
+      (.conditions.ref_name | (.include | type == "array") and (.exclude | type == "array")) and
+      (if has("bypass_actors") then .bypass_actors | type == "array" else true end) and
+      (.rules | type == "array") and all(.rules[]; .type | type == "string") and
+      all(.rules[] | select(.type == "required_status_checks");
+        .parameters.required_status_checks | type == "array" and all(.[]; .context | type == "string"))'; then
+    found "$name: cannot read ruleset $id ($why)"
+    continue
+  fi
+
+  holds "$tmp/live" 'has("bypass_actors")' || hidden=1
+
+  jq -r --arg repo "$name" --slurpfile want "$tmp/want" '
+    def allowed:
+      {deletion: "deleting the branch is allowed",
+       non_fast_forward: "force pushes are allowed",
+       pull_request: "a pull request is not required",
+       required_status_checks: "status checks are not required"}[.] // "rule `\(.)` is missing";
+    $want[0] as $w
+    | . as $l
+    | [$l.rules[].type] as $rules
+    | [$l.rules[] | select(.type == "required_status_checks")
+        | .parameters.required_status_checks[].context] as $checks
+    | (
+        (select($l.enforcement != $w.enforcement)
+          | "ruleset is `\($l.enforcement)`, expected `\($w.enforcement)`"),
+        (select($l.target != $w.target)
+          | "ruleset targets `\($l.target)`, expected `\($w.target)`"),
+        ($w.include - $l.conditions.ref_name.include | .[] | "ruleset does not include `\(.)`"),
+        ($l.conditions.ref_name.include - $w.include | .[] | "ruleset also includes `\(.)`"),
+        ($l.conditions.ref_name.exclude - $w.exclude | .[] | "ruleset excludes `\(.)`"),
+        ($w.exclude - $l.conditions.ref_name.exclude | .[] | "ruleset does not exclude `\(.)`"),
+        (select($l | has("bypass_actors"))
+          | (select($l.bypass_actors - $w.bypass_actors != []) | "a bypass actor was added"),
+            (select($w.bypass_actors - $l.bypass_actors != []) | "a bypass actor is missing")),
+        ($w.rules - $rules | .[] | allowed),
+        ($rules - $w.rules | .[] | "rule `\(.)` was added"),
+        ($w.checks - $checks | .[] | "required check `\(.)` is missing"),
+        ($checks - $w.checks | .[] | "required check `\(.)` is not in the expected file"),
+        (select($l.updated_at != $w.updated_at)
+          | "ruleset was edited at \($l.updated_at), the expected file records \($w.updated_at)")
+      )
+    | "\($repo): \(.)"
+  ' "$tmp/live" >>"$tmp/found"
+done
+
+status=0
+if [ -s "$tmp/found" ]; then
+  cat "$tmp/found"
+  status=1
+else
+  echo "settings match the expected file"
+fi
+if [ "$hidden" -eq 1 ]; then
+  echo "note: this token cannot see bypass actors, so a change to them shows only as an edited ruleset"
+fi
+exit "$status"

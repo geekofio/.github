@@ -1,0 +1,332 @@
+#!/bin/sh
+# Usage: settings/test [check-script]
+# Runs the check against canned API responses. A stand-in curl on PATH serves them.
+# The backticks in the expected lines are literal.
+# shellcheck disable=SC2016
+set -eu
+export LC_ALL=C
+
+here=$(cd "$(dirname "$0")" && pwd)
+check=${1:-$here/check}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/bin"
+
+cat >"$tmp/bin/curl" <<'END'
+#!/bin/sh
+out=
+url=
+printf '%s\n' "$*" >>"$FIXTURES/log"
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift ;;
+    https://api.github.com/*) url=${1#https://api.github.com/} ;;
+  esac
+  shift
+done
+file=$FIXTURES/$(printf '%s' "$url" | tr '/?&=' '____')
+status=404
+[ ! -f "$file" ] || status=200
+[ ! -f "$file.status" ] || status=$(cat "$file.status")
+: >"$out"
+[ ! -f "$file" ] || cat "$file" >"$out"
+printf '%s' "$status"
+[ "$status" != 000 ]
+END
+chmod +x "$tmp/bin/curl"
+
+FIXTURES=$tmp/fixtures
+export FIXTURES
+repos=$FIXTURES/orgs_octo-org_repos_type_public_per_page_100_page_1
+list=$FIXTURES/repos_octo-org_example_rulesets_per_page_100_page_1
+ruleset=$FIXTURES/repos_octo-org_example_rulesets_7
+bare=$FIXTURES/repos_octo-org_.github_rulesets_per_page_100_page_1
+
+fixture() {
+  rm -rf "$FIXTURES"
+  mkdir "$FIXTURES"
+  cat >"$tmp/expected.json" <<'END'
+{
+  "organization": "octo-org",
+  "repositories": {
+    ".github": {"default_branch": "main", "ruleset": null},
+    "example": {
+      "default_branch": "main",
+      "ruleset": {
+        "id": 7,
+        "name": "main",
+        "updated_at": "2030-01-01T00:00:00.000Z",
+        "enforcement": "active",
+        "target": "branch",
+        "include": ["~DEFAULT_BRANCH"],
+        "exclude": [],
+        "bypass_actors": [],
+        "rules": ["deletion", "non_fast_forward", "pull_request", "required_status_checks"],
+        "checks": ["build", "test"]
+      }
+    }
+  }
+}
+END
+  echo '[{"name": ".github", "default_branch": "main"}, {"name": "example", "default_branch": "main"}]' >"$repos"
+  echo '[]' >"$bare"
+  echo '[{"id": 7, "name": "main"}]' >"$list"
+  cat >"$ruleset" <<'END'
+{
+  "id": 7,
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "updated_at": "2030-01-01T00:00:00.000Z",
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "bypass_actors": [],
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 0}},
+    {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}, {"context": "build"}]}}
+  ]
+}
+END
+}
+
+edit() {
+  jq "$2" "$1" >"$tmp/edited"
+  cat "$tmp/edited" >"$1"
+}
+
+total=0
+failed=0
+
+wrong() {
+  failed=$((failed + 1))
+  echo "FAIL $name: $1"
+}
+
+start() {
+  name=$1
+  total=$((total + 1))
+  fixture
+}
+
+run() {
+  status=0
+  PATH="$tmp/bin:$PATH" GH_TOKEN=${token:-} "$check" "$tmp/expected.json" >"$tmp/out" 2>"$tmp/err" || status=$?
+}
+
+# expect <status> <line>...: the exit status and the exact output.
+expect() {
+  want=$1
+  shift
+  run
+  printf '%s\n' "$@" >"$tmp/want"
+  [ "$status" -eq "$want" ] || wrong "exit $status, want $want: $(cat "$tmp/err")"
+  cmp -s "$tmp/want" "$tmp/out" || wrong "want $(tr '\n' ';' <"$tmp/want") got $(tr '\n' ';' <"$tmp/out")"
+}
+
+match="settings match the expected file"
+note="note: this token cannot see bypass actors, so a change to them shows only as an edited ruleset"
+
+start "everything matches"
+expect 0 "$match"
+
+start "missing required check"
+edit "$ruleset" 'del(.rules[3].parameters.required_status_checks[1])'
+expect 1 'example: required check `build` is missing'
+
+start "extra required check"
+edit "$ruleset" '.rules[3].parameters.required_status_checks += [{"context": "lint"}]'
+expect 1 'example: required check `lint` is not in the expected file'
+
+start "bypass actor added"
+edit "$ruleset" '.bypass_actors = [{"actor_id": 1, "actor_type": "RepositoryRole", "bypass_mode": "always"}]'
+expect 1 'example: a bypass actor was added'
+
+start "expected bypass actor missing"
+edit "$tmp/expected.json" '.repositories.example.ruleset.bypass_actors = [{"actor_id": 1}]'
+expect 1 'example: a bypass actor is missing'
+
+start "bypass actors hidden"
+edit "$ruleset" 'del(.bypass_actors)'
+expect 0 "$match" "$note"
+
+start "bypass actors hidden on an edited ruleset"
+edit "$ruleset" 'del(.bypass_actors) | .updated_at = "2030-02-02T00:00:00.000Z"'
+expect 1 'example: ruleset was edited at 2030-02-02T00:00:00.000Z, the expected file records 2030-01-01T00:00:00.000Z' "$note"
+
+start "ruleset disabled"
+edit "$ruleset" '.enforcement = "disabled"'
+expect 1 'example: ruleset is `disabled`, expected `active`'
+
+start "ruleset in evaluate mode"
+edit "$ruleset" '.enforcement = "evaluate"'
+expect 1 'example: ruleset is `evaluate`, expected `active`'
+
+start "ruleset deleted"
+echo '[]' >"$list"
+expect 1 'example: ruleset `main` is missing'
+
+start "ruleset replaced"
+echo '[{"id": 8, "name": "main"}]' >"$list"
+expect 1 'example: ruleset `main` is not in the expected file' 'example: ruleset `main` is missing'
+
+start "second ruleset"
+echo '[{"id": 7, "name": "main"}, {"id": 8, "name": "extra"}]' >"$list"
+expect 1 'example: ruleset `extra` is not in the expected file'
+
+start "ruleset where none is expected"
+echo '[{"id": 9, "name": "new"}]' >"$bare"
+expect 1 '.github: ruleset `new` is not in the expected file'
+
+start "pull request rule removed"
+edit "$ruleset" 'del(.rules[2])'
+expect 1 'example: a pull request is not required'
+
+start "force pushes allowed"
+edit "$ruleset" 'del(.rules[1])'
+expect 1 'example: force pushes are allowed'
+
+start "branch deletion allowed"
+edit "$ruleset" 'del(.rules[0])'
+expect 1 'example: deleting the branch is allowed'
+
+start "status checks rule removed"
+edit "$ruleset" 'del(.rules[3])'
+expect 1 'example: status checks are not required' \
+  'example: required check `build` is missing' 'example: required check `test` is missing'
+
+start "another rule missing"
+edit "$tmp/expected.json" '.repositories.example.ruleset.rules += ["required_signatures"]'
+expect 1 'example: rule `required_signatures` is missing'
+
+start "rule added"
+edit "$ruleset" '.rules += [{"type": "update"}]'
+expect 1 'example: rule `update` was added'
+
+start "target moved off the default branch"
+edit "$ruleset" '.conditions.ref_name.include = ["refs/heads/other"]'
+expect 1 'example: ruleset does not include `~DEFAULT_BRANCH`' 'example: ruleset also includes `refs/heads/other`'
+
+start "default branch excluded"
+edit "$ruleset" '.conditions.ref_name.exclude = ["refs/heads/main"]'
+expect 1 'example: ruleset excludes `refs/heads/main`'
+
+start "expected exclusion missing"
+edit "$tmp/expected.json" '.repositories.example.ruleset.exclude = ["refs/heads/old"]'
+expect 1 'example: ruleset does not exclude `refs/heads/old`'
+
+start "ruleset targets tags"
+edit "$ruleset" '.target = "tag"'
+expect 1 'example: ruleset targets `tag`, expected `branch`'
+
+start "edited and put back"
+edit "$ruleset" '.updated_at = "2030-02-02T00:00:00.000Z"'
+expect 1 'example: ruleset was edited at 2030-02-02T00:00:00.000Z, the expected file records 2030-01-01T00:00:00.000Z'
+
+start "new public repository"
+edit "$repos" '. += [{"name": "fresh", "default_branch": "main"}]'
+expect 1 'fresh: public repository is not in the expected file'
+
+start "new public repository on the second page"
+edit "$repos" '. + [range(98) | {name: "example", default_branch: "main"}]'
+echo '[{"name": "fresh", "default_branch": "main"}]' >"${repos%1}2"
+expect 1 'fresh: public repository is not in the expected file'
+
+start "second page fails"
+edit "$repos" '. + [range(98) | {name: "example", default_branch: "main"}]'
+expect 1 'octo-org: cannot read the list of public repositories (HTTP 404)'
+
+start "endless pages"
+edit "$repos" '. + [range(98) | {name: "example", default_branch: "main"}]'
+for page in 2 3 4 5 6 7 8 9 10 11; do cat "$repos" >"${repos%1}$page"; done
+expect 1 'octo-org: cannot read the list of public repositories (more than 10 pages)'
+
+start "listed repository gone"
+edit "$repos" 'del(.[1])'
+expect 1 'example: expected repository is not in the public list of the organization'
+
+start "default branch changed"
+edit "$repos" '.[1].default_branch = "other"'
+expect 1 'example: default branch is `other`, expected `main`'
+
+start "every difference is printed"
+echo '[{"id": 9, "name": "new"}]' >"$bare"
+edit "$ruleset" 'del(.rules[1])'
+expect 1 '.github: ruleset `new` is not in the expected file' 'example: force pushes are allowed'
+
+repositories="octo-org: cannot read the list of public repositories"
+rulesets="example: cannot read its rulesets"
+one="example: cannot read ruleset 7"
+
+for body in '<html>' '' '[] []' '{"message": "no"}' '[{"name": "example"}]' \
+  '[{"default_branch": "main"}]' '[{"name": "a b", "default_branch": "main"}]'; do
+  start "repository list is $body"
+  printf '%s' "$body" >"$repos"
+  expect 1 "$repositories (unexpected response)"
+done
+
+for body in '<html>' '' '{}' '[{"id": "7", "name": "main"}]' '[{"id": 7}]'; do
+  start "ruleset list is $body"
+  printf '%s' "$body" >"$list"
+  expect 1 "$rulesets (unexpected response)"
+done
+
+for filter in 'del(.enforcement)' 'del(.target)' 'del(.updated_at)' 'del(.conditions)' \
+  'del(.conditions.ref_name.include)' 'del(.conditions.ref_name.exclude)' '.bypass_actors = null' \
+  'del(.rules)' '.rules += [{}]' 'del(.rules[3].parameters)' \
+  '.rules[3].parameters.required_status_checks += [{}]'; do
+  start "ruleset after $filter"
+  edit "$ruleset" "$filter"
+  expect 1 "$one (unexpected response)"
+done
+
+start "ruleset is cut off"
+printf '{"id": 7,' >"$ruleset"
+expect 1 "$one (unexpected response)"
+
+for code in 403 500 301; do
+  start "repository list returns $code"
+  echo "$code" >"$repos.status"
+  expect 1 "$repositories (HTTP $code)"
+
+  start "ruleset list returns $code"
+  echo "$code" >"$list.status"
+  expect 1 "$rulesets (HTTP $code)"
+
+  start "ruleset returns $code"
+  echo "$code" >"$ruleset.status"
+  expect 1 "$one (HTTP $code)"
+done
+
+start "no response"
+echo 000 >"$repos.status"
+expect 1 "$repositories (HTTP 000)"
+
+start "one unreadable repository does not hide the next"
+echo 500 >"$bare.status"
+edit "$ruleset" 'del(.rules[1])'
+expect 1 '.github: cannot read its rulesets (HTTP 500)' 'example: force pushes are allowed'
+
+for body in '{' '{"organization": "octo-org"}' '{"repositories": {}}' \
+  '{"organization": "octo-org", "repositories": {"example": {"default_branch": "main"}}}' \
+  '{"organization": "octo-org", "repositories": {"example": {"ruleset": null}}}'; do
+  start "expected file is $body"
+  printf '%s' "$body" >"$tmp/expected.json"
+  expect 1 "cannot parse the expected file $tmp/expected.json"
+done
+
+start "request headers without a token"
+run
+grep -qF 'Time-Zone: UTC' "$FIXTURES/log" || wrong "no Time-Zone header"
+! grep -qF 'Authorization' "$FIXTURES/log" || wrong "sent an Authorization header"
+
+start "request headers with a token"
+token=sample
+run
+token=
+[ "$(grep -cF 'Authorization: Bearer sample' "$FIXTURES/log")" -eq "$(wc -l <"$FIXTURES/log")" ] ||
+  wrong "a request went without the token"
+
+echo "$total cases, $failed failed"
+[ "$failed" -eq 0 ]
