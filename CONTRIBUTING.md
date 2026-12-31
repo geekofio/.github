@@ -12,7 +12,7 @@ A change to the platform that affects what agents may do comes with a test that 
 
 ## Repository settings
 
-`settings/expected.json` records the branch rules on the public repositories. After changing a ruleset, update that file in a pull request. The `settings` workflow fails while the two differ.
+`settings/expected.json` records the branch rules on the public repositories. After changing a ruleset or a default branch, or adding or archiving a public repository, update that file in a pull request. The `settings` workflow fails while the two differ.
 
 ## Charter changes
 
