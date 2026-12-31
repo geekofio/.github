@@ -9,6 +9,20 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 check=${1:-$here/check}
 
+# Every case runs once per shell, and that shell also runs the check.
+shell=${TEST_SHELL:-}
+if [ -z "$shell" ]; then
+  result=0
+  for shell in sh dash; do
+    if command -v "$shell" >/dev/null; then
+      TEST_SHELL=$shell "$shell" "$0" "$@" || result=1
+    else
+      echo "note: $shell is not installed, its cases are skipped"
+    fi
+  done
+  exit "$result"
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
@@ -141,7 +155,7 @@ failed=0
 
 wrong() {
   failed=$((failed + 1))
-  echo "FAIL $name: $1"
+  echo "FAIL $shell, $name: $1"
 }
 
 start() {
@@ -152,7 +166,7 @@ start() {
 
 run() {
   status=0
-  PATH="$tmp/bin:$PATH" GH_TOKEN=${token:-} "$check" "$tmp/expected.json" >"$tmp/out" 2>"$tmp/err" || status=$?
+  PATH="$tmp/bin:$PATH" GH_TOKEN=${token:-} "$shell" "$check" "$tmp/expected.json" >"$tmp/out" 2>"$tmp/err" || status=$?
 }
 
 # expect <status> <line>...: the exit status and the exact output.
@@ -242,6 +256,15 @@ two
 edit "${ruleset%7}8" '.enforcement = "disabled"'
 expect 1 'example: ruleset `tags`: enforcement is `disabled`, expected `active`'
 
+start "organization ruleset is compared"
+two
+edit "${ruleset%7}8" '.source_type = "Organization" | .enforcement = "evaluate"'
+expect 1 'example: ruleset `tags`: enforcement is `evaluate`, expected `active`'
+
+start "organization ruleset not in the file"
+echo "[$main, $(entry 8 org-wide | jq -c '.source_type = "Organization"')]" >"$list"
+expect 1 "$(unlisted example 8 org-wide)"
+
 start "ruleset on the second page"
 jq -n --argjson main "$main" '[$main] + [range(99) | $main]' >"$list"
 echo "[$(entry 8 extra)]" >"${list%1}2"
@@ -310,8 +333,13 @@ parameter pull_request require_last_push_approval true '`true`' '`false`'
 parameter pull_request required_review_thread_resolution true '`true`' '`false`'
 parameter pull_request allowed_merge_methods '["merge"]' '`["merge"]`' '`["rebase","squash"]`'
 parameter pull_request added_later true '`true`' absent
+parameter pull_request added_as_null null '`null`' absent
 parameter required_status_checks strict_required_status_checks_policy true '`true`' '`false`'
 parameter required_status_checks do_not_enforce_on_create true '`true`' '`false`'
+
+start "null parameter gone"
+edit "$tmp/expected.json" '.repositories.example.rulesets[0].rules.pull_request.recorded_as_null = null'
+expect 1 'example: ruleset `main`: rule `pull_request` parameter `recorded_as_null` is absent, expected `null`'
 
 start "parameter gone"
 edit "$ruleset" 'del(.rules[2].parameters.require_code_owner_review)'
@@ -325,13 +353,22 @@ start "required check source changed"
 edit "$ruleset" '.rules[3].parameters.required_status_checks[1].integration_id = 2'
 expect 1 'example: ruleset `main`: required check `build` is `[{"context":"build","integration_id":2}]`, expected `[{"context":"build","integration_id":1}]`'
 
+fresh=$FIXTURES/repos_octo-org_fresh_rulesets_per_page_100_page_1
+
 start "new public repository"
 edit "$repos" '. += [{"name": "fresh", "default_branch": "main", "archived": false}]'
+echo '[]' >"$fresh"
 expect 1 'fresh: public repository is not in the expected file'
+
+start "new public repository with a ruleset"
+edit "$repos" '. += [{"name": "fresh", "default_branch": "main", "archived": false}]'
+echo "[$(entry 9 new)]" >"$fresh"
+expect 1 'fresh: public repository is not in the expected file' "$(unlisted fresh 9 new)"
 
 start "new public repository on the second page"
 edit "$repos" '. + [range(98) | {name: "example", default_branch: "main", archived: false}]'
 echo '[{"name": "fresh", "default_branch": "main", "archived": false}]' >"${repos%1}2"
+echo '[]' >"$fresh"
 expect 1 'fresh: public repository is not in the expected file'
 
 start "second page fails"
@@ -430,6 +467,11 @@ for body in '{' '{"organization": "octo-org"}' '{"repositories": {}}'; do
   expect 1 "cannot parse the expected file $tmp/expected.json"
 done
 
+start "expected file has no repositories"
+echo '{"organization": "octo-org", "repositories": {}}' >"$tmp/expected.json"
+expect 1 'expected file: `repositories` is empty'
+[ ! -e "$FIXTURES/log" ] || wrong "sent a request"
+
 start "expected file is missing"
 rm "$tmp/expected.json"
 expect 1 "cannot parse the expected file $tmp/expected.json"
@@ -468,5 +510,5 @@ token=
 [ "$(grep -cF 'Authorization: Bearer sample' "$FIXTURES/log")" -eq "$(wc -l <"$FIXTURES/log")" ] ||
   wrong "a request went without the token"
 
-echo "$total cases, $failed failed"
+echo "$shell: $total cases, $failed failed"
 [ "$failed" -eq 0 ]

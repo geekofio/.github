@@ -60,6 +60,7 @@ list() {
 
 holds "$expected" '(.organization | type == "string") and (.repositories | type == "object")' ||
   stop "cannot parse the expected file $expected"
+holds "$expected" '.repositories != {}' || stop "expected file: \`repositories\` is empty"
 
 wrong=$(jq -r '
   def need($key; $kind):
@@ -112,8 +113,7 @@ jq -r --slurpfile want "$expected" '
           | "\($name): archived is `\(.archived)`, expected `\($w.archived)`"))
 ' "$tmp/repos" >>"$tmp/found"
 
-names=$(jq -r --slurpfile live "$tmp/repos" \
-  '.repositories | keys[] | select(. as $name | any($live[0][]; .name == $name))' "$expected")
+names=$(jq -r 'map(.name) | unique | .[]' "$tmp/repos")
 
 # compare <repository>: $tmp/want is the expected ruleset, $tmp/live the live one.
 compare() {
@@ -175,7 +175,7 @@ compare() {
 }
 
 for name in $names; do
-  jq --arg name "$name" '.repositories[$name].rulesets' "$expected" >"$tmp/wanted"
+  jq --arg name "$name" '.repositories[$name].rulesets // []' "$expected" >"$tmp/wanted"
 
   if ! list "/repos/$org/$name/rulesets?" "$tmp/rulesets" ||
     ! holds "$tmp/rulesets" 'all(.[]; (.id | type == "number") and (.name | type == "string") and
